@@ -8,7 +8,7 @@ import AdmZip from "adm-zip";
 import { nanoid } from "nanoid";
 import { renderPdf, cleanupOutDir, EngineError } from "./engine.js";
 
-const PORT = Number(process.env.PORT || 3001);
+const PORT = Number(process.env.PORT || 3012);
 const UPLOAD_DIR = path.resolve(process.cwd(), "uploads");
 const JOBS_DIR = path.resolve(process.cwd(), "jobs");
 const CLIENT_DIR = path.resolve(process.cwd(), "..", "client", "dist");

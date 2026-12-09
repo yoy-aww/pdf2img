@@ -8,7 +8,7 @@ module.exports = {
       cwd: process.env.HOME + "/pdf2img/server",
       env: {
         NODE_ENV: "production",
-        PORT: 3001,
+        PORT: 3012,
         PDF2IMG_PYTHON: process.env.HOME + "/pdf2img/venv/bin/python",
         PDF2IMG_ENGINE_PATH: process.env.HOME + "/pdf2img/engine/render.py",
         PDF2IMG_CONCURRENCY: 2,
