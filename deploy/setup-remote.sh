@@ -1,64 +1,93 @@
 #!/usr/bin/env bash
-# 一次性部署到远程服务器（在 43.153.148.187 上执行）
+# =========================================================
+# pdf2img 一次性部署脚本（在 43.153.148.187 上执行）
+# 幂等：重复执行会 git pull + 重建 + pm2 reload，不破坏已有数据
 # 用法: bash deploy/setup-remote.sh
-# 幂等：重复执行不会破坏已有状态
+# =========================================================
 set -euo pipefail
 
 REPO_URL="${REPO_URL:-https://github.com/yoy-aww/pdf2img.git}"
 REMOTE_DIR="${REMOTE_DIR:-$HOME/pdf2img}"
-PORT=3001
+APP_PORT=3012
+NGINX_PORT=8896
+NGINX_VHOST="/www/server/panel/vhost/nginx/pdf2img.conf"
+STATIC_DIR="/var/www/pdf2img"
 
-echo "==> [1/6] 系统包..."
-if command -v apt-get >/dev/null; then
-  sudo apt-get update -y
-  sudo apt-get install -y git python3 python3-pip python3-venv build-essential curl
-else
-  echo "    非 Debian 系，请手动准备 git/python3"
+log()  { echo -e "\033[0;32m[$(date '+%H:%M:%S')]\033[0m $*"; }
+warn() { echo -e "\033[0;33m[WARN]\033[0m $*"; }
+err()  { echo -e "\033[0;31m[ERROR]\033[0m $*"; }
+
+# 加载 nvm
+export NVM_DIR="$HOME/.nvm"
+if [ -s "$NVM_DIR/nvm.sh" ]; then
+  . "$NVM_DIR/nvm.sh"
+  nvm use default >/dev/null 2>&1 || nvm use node >/dev/null 2>&1 || true
 fi
+command -v node >/dev/null || { err "Node 不可用，请先安装 nvm + node 20+"; exit 1; }
 
-echo "==> [2/6] 拉代码..."
+# ==================== 1. 拉取代码 ====================
+log "== [1/7] 拉取代码 =="
 if [ -d "$REMOTE_DIR/.git" ]; then
-  cd "$REMOTE_DIR" && git fetch --all && git reset --hard origin/master
+  cd "$REMOTE_DIR"
+  git pull --ff-only 2>&1 | tail -2
 else
   mkdir -p "$REMOTE_DIR"
   git clone "$REPO_URL" "$REMOTE_DIR"
   cd "$REMOTE_DIR"
 fi
-mkdir -p "$REMOTE_DIR/logs" "$REMOTE_DIR/uploads"
 
-echo "==> [3/6] Python venv + PyMuPDF..."
-python3 -m venv "$REMOTE_DIR/venv"
-"$REMOTE_DIR/venv/bin/pip" install --upgrade pip
-"$REMOTE_DIR/venv/bin/pip" install -r "$REMOTE_DIR/engine/requirements.txt"
-
-echo "==> [4/6] Node 20 (via nvm)..."
-if [ ! -s "$HOME/.nvm/nvm.sh" ]; then
-  curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+# ==================== 2. Python 依赖 ====================
+log "== [2/7] Python venv + PyMuPDF =="
+if [ ! -d "$REMOTE_DIR/venv" ]; then
+  python3 -m venv "$REMOTE_DIR/venv"
 fi
-export NVM_DIR="$HOME/.nvm"
-# shellcheck disable=SC1091
-. "$NVM_DIR/nvm.sh"
-nvm install 20 && nvm alias default 20 && nvm use 20
-# Ensure tsx and pm2 available globally
-nvm exec 20 npm install -g tsx pm2 --silent
+"$REMOTE_DIR/venv/bin/pip" install --quiet --upgrade pip
+"$REMOTE_DIR/venv/bin/pip" install --quiet -r "$REMOTE_DIR/engine/requirements.txt"
+log "   PyMuPDF: $("$REMOTE_DIR/venv/bin/python" -c 'import fitz; print(fitz.__doc__.split(":")[0])' 2>/dev/null || echo '?')"
 
-echo "==> [5/6] 前端构建 + 后端依赖..."
+# ==================== 3. 前端构建 ====================
+log "== [3/7] 前端构建 =="
 cd "$REMOTE_DIR/client"
-nvm exec 20 npm install --silent
-nvm exec 20 npm run build
+npm install --silent --registry=https://registry.npmmirror.com 2>&1 | tail -1
+npm run build 2>&1 | tail -3
+
+# 同步到 nginx 可读的静态目录
+mkdir -p "$STATIC_DIR"
+cp -r "$REMOTE_DIR/client/dist/"* "$STATIC_DIR/"
+chmod -R 755 "$STATIC_DIR"
+log "   静态文件 -> $STATIC_DIR"
+
+# ==================== 4. 后端依赖 ====================
+log "== [4/7] 后端依赖 =="
 cd "$REMOTE_DIR/server"
-nvm exec 20 npm install --omit=dev --silent
+npm install --silent --registry=https://registry.npmmirror.com 2>&1 | tail -1
 
-echo "==> [6/6] 启动 PM2..."
+# ==================== 5. PM2 启动 ====================
+log "== [5/7] PM2 启动 =="
 cd "$REMOTE_DIR"
-nvm exec 20 pm2 delete pdf2img 2>/dev/null || true
-nvm exec 20 pm2 start ecosystem.config.cjs
-nvm exec 20 pm2 save
+pm2 delete pdf2img 2>/dev/null || true
+pm2 start ecosystem.config.cjs
+pm2 save
 
-echo ""
-echo "==> 完成"
-echo "    进程: nvm exec 20 pm2 status"
-echo "    日志: nvm exec 20 pm2 logs pdf2img"
-echo "    端口: $PORT"
-sleep 3
-curl -sS http://127.0.0.1:$PORT/api/health && echo
+# ==================== 6. Nginx vhost ====================
+log "== [6/7] Nginx vhost ($NGINX_PORT -> $APP_PORT) =="
+if [ -d /www/server/panel/vhost/nginx ]; then
+  cp "$REMOTE_DIR/deploy/pdf2img.nginx.conf" "$NGINX_VHOST"
+  nginx -t 2>&1 | tail -1
+  nginx -s reload
+  log "   nginx 已重载"
+else
+  warn "未找到宝塔 vhost 目录，跳过 nginx 配置（可用 IP:$APP_PORT 直访）"
+fi
+
+# ==================== 7. 健康检查 ====================
+log "== [7/7] 健康检查 =="
+sleep 2
+node -e "fetch('http://127.0.0.1:${APP_PORT}/api/health').then(r=>r.json()).then(d=>console.log('   backend :', JSON.stringify(d))).catch(e=>{console.error('   backend ERR:', e.message); process.exit(1)})"
+node -e "fetch('http://127.0.0.1:${NGINX_PORT}/').then(r=>{console.log('   nginx   :', r.status)}).catch(e=>{console.error('   nginx ERR:', e.message); process.exit(1)})"
+
+log ""
+log "✅ 部署完成"
+log "   后端:  http://127.0.0.1:${APP_PORT}  (PM2: pdf2img)"
+log "   前端:  http://43.153.148.187:${NGINX_PORT}"
+log "   日志:  pm2 logs pdf2img"

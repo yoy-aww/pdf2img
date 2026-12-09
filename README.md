@@ -53,9 +53,12 @@ bash deploy/setup-remote.sh
 
 需要 Node 20+（通过 nvm 自动安装）、Python 3.10+、pm2、git。
 
+后端端口 `3012`，Nginx 反代端口 `8896`，前端静态文件托管在 `/var/www/pdf2img`。
+Nginx vhost: `deploy/pdf2img.nginx.conf`（安装到 `/www/server/panel/vhost/nginx/`）。
+
 ## 环境变量
 
-- `PORT` (默认 3001)
+- `PORT` (默认 3012)
 - `PDF2IMG_PYTHON` (Python 可执行文件路径，默认 python3)
 - `PDF2IMG_ENGINE_PATH` (engine/render.py 绝对路径)
 - `PDF2IMG_CONCURRENCY` (并发渲染数，默认 2)
