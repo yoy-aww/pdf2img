@@ -1,0 +1,33 @@
+# Node
+node_modules/
+*.log
+npm-debug.log*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Build
+client/dist/
+server/dist/
+server/uploads/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Test artifacts
+*.zip
+*.jpg
+*.png
+*.pdf
+!docs/**
